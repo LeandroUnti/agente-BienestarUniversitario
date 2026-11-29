@@ -1,2 +1,3 @@
 id_cita,id_estudiante,id_servicio,fecha_hora,estado
 1,20,S2,2026-11-10 16:00,Aprobada
+2,web,S3,2026-11-10 17:00,Pendiente

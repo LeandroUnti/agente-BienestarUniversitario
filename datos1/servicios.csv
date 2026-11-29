@@ -1,6 +1,6 @@
 id_servicio,nombre,profesional,fecha_hora,disponible
 S1,Psicologia,Dra. Ruiz,2026-11-10 15:00,si
 S2,Tutoria,Prof. Salas,2026-11-10 16:00,no
-S3,Nutricion,Lic. Vega,2026-11-10 17:00,si
+S3,Nutricion,Lic. Vega,2026-11-10 17:00,no
 S4,Psicologia,Dra. Ruiz,2026-11-11 10:00,si
 S5,Tutoria,Prof. Salas,2026-11-11 11:00,si
