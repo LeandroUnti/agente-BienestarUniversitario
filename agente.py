@@ -1,16 +1,18 @@
 import os
 from pathlib import Path
-from google.genai import types
 from datetime import datetime, timedelta
 
 import pandas as pd
 from dotenv import load_dotenv
 from google.adk.agents import Agent
+from google.adk.models.lite_llm import LiteLlm
 
 load_dotenv(Path(__file__).parent / ".env")
 
-proveedor = os.getenv("PROVEEDOR", "gemini")
-modelo = "gemini-3.5-flash"
+modelo = LiteLlm(
+    model="openai/gpt-4.1-mini",
+    api_key=os.getenv("OPENIA_KEY_API"),
+)
 
 carpeta = Path(__file__).parent / "datos1"
 
@@ -126,14 +128,4 @@ root_agent = Agent(
     name="asistente_bienestar",
     instruction=instruccion,
     tools=[ver_horarios_libres, reservar_cita, ver_mis_citas, crear_grafico],
-)
-
-root_agent = Agent(
-    model=modelo,
-    name="asistente_bienestar",
-    instruction=instruccion,
-    tools=[ver_horarios_libres, reservar_cita, ver_mis_citas, crear_grafico],
-    generate_content_config=types.GenerateContentConfig(
-        thinking_config=types.ThinkingConfig(thinking_level="LOW")
-    ),
 )
