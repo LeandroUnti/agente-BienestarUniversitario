@@ -22,7 +22,15 @@ DIAS = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"
 servicios = carpeta / "servicios.csv"
 citas = carpeta / "citas.csv"
 estudiantes = carpeta / "estudiantes.csv"
-consultas = carpeta / "consultas.csv"   
+consultas = carpeta / "consultas.csv"   # una fila cada vez que alguien consulta la disponibilidad de un area
+
+
+def _sin_registro(tool_context: ToolContext):
+    """Si el estudiante aun no se registro devuelve el aviso que bloquea la herramienta; si ya, None."""
+    if tool_context.state.get("id_estudiante"):
+        return None
+    return {"estado": "falta_registro",
+            "mensaje": "El estudiante aun no se registro. Pide codigo, nombre y facultad y llama a registrar_estudiante."}
 
 
 def _libres(area: str) -> dict:
@@ -34,12 +42,20 @@ def _libres(area: str) -> dict:
     return {"horarios_libres": libres[["nombre", "profesional", "fecha_hora"]].to_dict("records")}
 
 
+def _contar_consultas() -> pd.Series:
+    """Cuenta las consultas por area; si el archivo no existe, esta vacio o mal formado, devuelve 0 consultas."""
+    try:
+        return pd.read_csv(consultas)["area"].value_counts()
+    except (FileNotFoundError, pd.errors.EmptyDataError, KeyError):
+        return pd.Series(dtype=int)
+
+
 def _registrar_consulta(area: str, id_estudiante: str) -> None:
     """Guarda en consultas.csv que alguien consulto la disponibilidad de un area existente."""
     oficial = [n for n in pd.read_csv(servicios)["nombre"].unique() if n.lower() == area.strip().lower()]
     if not oficial:
         return
-    nuevo = not consultas.exists()
+    nuevo = not consultas.exists() or consultas.stat().st_size == 0
     with open(consultas, "a", newline="", encoding="utf-8") as archivo:
         escritor = csv.writer(archivo)
         if nuevo:
@@ -51,10 +67,14 @@ def ver_horarios_libres(area: str, tool_context: ToolContext) -> dict:
     """Lista los horarios libres de Bienestar. Si el estudiante pide un area concreta
     escribe ese nombre en area (sin tildes); si pide los servicios, las areas o la
     disponibilidad en general, deja area como cadena vacia. Cada consulta de un area
-    concreta queda registrada para saber cual es el area mas consultada."""
+    concreta queda registrada para saber cual es el area mas consultada.
+    Solo funciona si el estudiante ya se registro con registrar_estudiante."""
+    bloqueo = _sin_registro(tool_context)
+    if bloqueo:
+        return bloqueo
     resultado = _libres(area)
     if area.strip() != "":
-        _registrar_consulta(area, tool_context.state.get("id_estudiante", ""))
+        _registrar_consulta(area, tool_context.state.get("id_estudiante"))
     return resultado
 
 
@@ -91,9 +111,10 @@ def reservar_cita(area: str, fecha: str, hora: str, tool_context: ToolContext) -
     semana usando la fecha de hoy).
     hora: la hora pedida en 24 horas HH:MM (por ejemplo 15:00).
     Solo funciona si el estudiante ya se registro con registrar_estudiante."""
+    bloqueo = _sin_registro(tool_context)
+    if bloqueo:
+        return bloqueo
     id_estudiante = tool_context.state.get("id_estudiante")
-    if not id_estudiante:
-        return {"estado": "falta_registro", "mensaje": "Pide codigo, nombre y facultad y llama a registrar_estudiante antes de reservar."}
     tabla = pd.read_csv(servicios)
     coincide = (tabla["nombre"].str.lower() == area.strip().lower()) \
         & (tabla["fecha_hora"] == f"{fecha} {hora}") & (tabla["disponible"] == "si")
@@ -115,30 +136,34 @@ def reservar_cita(area: str, fecha: str, hora: str, tool_context: ToolContext) -
 def ver_mis_citas(tool_context: ToolContext) -> dict:
     """Devuelve las citas del estudiante registrado que esta chateando. Si todavia no se registro
     con registrar_estudiante, devuelve falta_registro."""
+    bloqueo = _sin_registro(tool_context)
+    if bloqueo:
+        return bloqueo
     id_estudiante = tool_context.state.get("id_estudiante")
-    if not id_estudiante:
-        return {"estado": "falta_registro", "mensaje": "Pide codigo, nombre y facultad y llama a registrar_estudiante."}
     todas = pd.read_csv(citas, dtype={"id_estudiante": str})
     todas = todas[todas["id_estudiante"] == id_estudiante].merge(
         pd.read_csv(servicios)[["id_servicio", "nombre", "profesional"]], on="id_servicio")
     return {"citas": todas[["id_cita", "nombre", "profesional", "fecha_hora", "estado"]].to_dict("records")}
 
 
-def crear_grafico(datos: str, tipo: str) -> dict:
+def crear_grafico(datos: str, tipo: str, tool_context: ToolContext) -> dict:
     """Prepara los datos de un grafico que la pagina dibuja.
     datos: consultas_por_area (area mas consultada: cuantas veces los estudiantes consultaron
     la disponibilidad de cada area; solo salen las areas que fueron consultadas),
     citas_por_area (cuantas citas reservadas tiene cada area; NO sirve para el area mas
     consultada), citas_por_estado (citas Pendiente, Aprobada...), libres_por_area (horarios
     libres de cada area) u ocupados_por_area (horarios ya reservados de cada area).
-    tipo: barras o torta."""
+    tipo: barras o torta. Solo funciona si el estudiante ya se registro con registrar_estudiante."""
+    bloqueo = _sin_registro(tool_context)
+    if bloqueo:
+        return bloqueo
     tabla = pd.read_csv(servicios)
     tipo = "pie" if tipo.strip().lower() in ("torta", "pie") else "bar"
     if datos == "citas_por_estado":
         titulo, conteo = "Citas por estado", pd.read_csv(citas)["estado"].value_counts()
     elif datos == "consultas_por_area":
         titulo = "Areas mas consultadas"
-        conteo = pd.read_csv(consultas)["area"].value_counts() if consultas.exists() else pd.Series(dtype=int)
+        conteo = _contar_consultas()
     elif datos == "citas_por_area":
         titulo = "Citas por area"
         conteo = pd.read_csv(citas).merge(tabla[["id_servicio", "nombre"]], on="id_servicio")["nombre"].value_counts()
@@ -162,9 +187,12 @@ def instruccion(contexto):
         "Las areas son: Psicologia, Tutoria y Nutricion. "
         "Solo se pueden reservar los horarios fijos que existen en Bienestar. "
         + (f"El estudiante ya esta registrado con el codigo {registrado}. " if registrado else
-           "El estudiante todavia NO esta registrado: antes de reservar o ver sus citas pidele su codigo, "
-           "su nombre y su facultad (los tres, nunca los inventes ni los supongas) y llama a registrar_estudiante; "
-           "solo despues reserva. No lo registres con datos que no te haya dicho. ")
+           "El estudiante todavia NO esta registrado y el registro es LO PRIMERO: aunque solo salude "
+           "(hola, buenas, etc.) o pida otra cosa, NO le ofrezcas ni le listes horarios, servicios, citas ni "
+           "graficos y no uses ninguna herramienta salvo registrar_estudiante. Saludalo en una frase y "
+           "pidele su codigo, su nombre y su facultad (los tres; nunca los inventes ni los supongas). "
+           "Cuando tengas los tres datos, llama a registrar_estudiante. Si su primer mensaje ya traia un "
+           "pedido, recuerdalo y atiendelo solo despues de registrarlo. ")
         +
         "Si una funcion devuelve falta_registro o faltan_datos, pide al estudiante los datos que faltan "
         "(codigo, nombre y facultad) y no sigas hasta tenerlos. Si devuelve codigo_ya_registrado_con_otro_nombre, "
