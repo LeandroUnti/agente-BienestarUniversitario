@@ -1,5 +1,6 @@
 import csv
 import os
+import unicodedata
 from pathlib import Path
 from datetime import datetime, timedelta
 
@@ -25,6 +26,12 @@ estudiantes = carpeta / "estudiantes.csv"
 consultas = carpeta / "consultas.csv"   # una fila cada vez que alguien consulta la disponibilidad de un area
 
 
+def _norm(texto) -> str:
+    """Minusculas y sin tildes, para comparar nombres de areas."""
+    t = unicodedata.normalize("NFD", str(texto).strip().lower())
+    return "".join(c for c in t if unicodedata.category(c) != "Mn")
+
+
 def _sin_registro(tool_context: ToolContext):
     """Si el estudiante aun no se registro devuelve el aviso que bloquea la herramienta; si ya, None."""
     if tool_context.state.get("id_estudiante"):
@@ -38,7 +45,7 @@ def _libres(area: str) -> dict:
     libres = pd.read_csv(servicios)
     libres = libres[libres["disponible"] == "si"]
     if area.strip() != "":
-        libres = libres[libres["nombre"].str.lower() == area.strip().lower()]
+        libres = libres[libres["nombre"].map(_norm) == _norm(area)]
     return {"horarios_libres": libres[["nombre", "profesional", "fecha_hora"]].to_dict("records")}
 
 
@@ -52,8 +59,9 @@ def _contar_consultas() -> pd.Series:
 
 def _registrar_consulta(area: str, id_estudiante: str) -> None:
     """Guarda en consultas.csv que alguien consulto la disponibilidad de un area existente."""
-    oficial = [n for n in pd.read_csv(servicios)["nombre"].unique() if n.lower() == area.strip().lower()]
+    oficial = [n for n in pd.read_csv(servicios)["nombre"].unique() if _norm(n) == _norm(area)]
     if not oficial:
+        print(f"[consulta NO registrada] area no reconocida: {area!r}")
         return
     nuevo = not consultas.exists() or consultas.stat().st_size == 0
     with open(consultas, "a", newline="", encoding="utf-8") as archivo:
@@ -61,6 +69,7 @@ def _registrar_consulta(area: str, id_estudiante: str) -> None:
         if nuevo:
             escritor.writerow(["fecha_hora", "id_estudiante", "area"])
         escritor.writerow([datetime.now().strftime("%Y-%m-%d %H:%M"), id_estudiante, oficial[0]])
+    print(f"[consulta registrada] {oficial[0]}")
 
 
 def ver_horarios_libres(area: str, tool_context: ToolContext) -> dict:
@@ -116,7 +125,7 @@ def reservar_cita(area: str, fecha: str, hora: str, tool_context: ToolContext) -
         return bloqueo
     id_estudiante = tool_context.state.get("id_estudiante")
     tabla = pd.read_csv(servicios)
-    coincide = (tabla["nombre"].str.lower() == area.strip().lower()) \
+    coincide = (tabla["nombre"].map(_norm) == _norm(area)) \
         & (tabla["fecha_hora"] == f"{fecha} {hora}") & (tabla["disponible"] == "si")
     if not coincide.any():
         return {"estado": "horario_no_disponible", **_libres(area)}
@@ -206,8 +215,11 @@ def instruccion(contexto):
         "pideselo al estudiante, salvo que diga cualquier horario o cualquier dia: entonces usa "
         "ver_horarios_libres con esa area y reserva con reservar_cita el primer horario libre, sin preguntar. Si el horario no esta disponible, explicalo en una frase y ofrece los "
         "horarios libres que devuelve la herramienta. "
-        "Si pregunta por servicios, areas, horarios o disponibilidad, usa ver_horarios_libres con area "
-        "vacia y lista todas las areas con sus horarios libres, indicando las que no tienen. "
+        "Si el estudiante menciona un area concreta (por ejemplo: quiero consultar nutricion, que hay en "
+        "psicologia, horarios de tutoria), SIEMPRE usa ver_horarios_libres con el nombre de esa area (sin tildes), "
+        "aunque no diga horarios. Solo si pide los servicios o la disponibilidad en general, sin nombrar "
+        "ningun area, usa ver_horarios_libres con area vacia y lista todas las areas con sus horarios libres, "
+        "indicando las que no tienen. "
         "Si pregunta por sus citas o por lo que ya tiene reservado, usa ver_mis_citas. "
         "Si pregunta por los profesionales de un area, usa ver_horarios_libres con esa area y nombra "
         "los profesionales. "
